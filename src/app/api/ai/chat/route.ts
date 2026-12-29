@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { GoogleGenAI } from "@google/genai";
+import { ApiError, GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { getCompanyIntelligenceById } from "@/lib/filings/fetch-filings";
 import { serializeCompanyIntelligenceForAi } from "@/lib/ai/company-context";
@@ -22,6 +22,38 @@ const ChatRequestSchema = z.object({
 const MODEL_NAME = "gemini-2.5-flash";
 const REQUEST_TIMEOUT_MS = 45_000;
 
+function sanitizeErrorMessage(raw: string, apiKey?: string): string {
+  let clean = raw.replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_KEY]");
+  if (apiKey && apiKey.length > 6) {
+    clean = clean.split(apiKey).join("[REDACTED_KEY]");
+  }
+  return clean;
+}
+
+function extractGeminiError(
+  err: unknown,
+  apiKey?: string
+): { status: number; message: string } {
+  if (err instanceof ApiError) {
+    return {
+      status: err.status || 502,
+      message: sanitizeErrorMessage(err.message, apiKey),
+    };
+  }
+  const maybeStatus =
+    typeof err === "object" && err !== null && "status" in err
+      ? Number((err as { status?: unknown }).status)
+      : NaN;
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  return {
+    status:
+      !Number.isNaN(maybeStatus) && maybeStatus >= 400 && maybeStatus < 600
+        ? maybeStatus
+        : 502,
+    message: sanitizeErrorMessage(rawMessage, apiKey),
+  };
+}
+
 export async function POST(request: Request) {
   let body: unknown;
   try {
@@ -39,12 +71,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: firstError }, { status: 400 });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey =
+    process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim();
   if (!apiKey || apiKey === "your_gemini_api_key") {
+    console.error("[FileSure AI] Missing GEMINI_API_KEY environment variable.");
     return NextResponse.json(
       {
         error:
-          "GEMINI_API_KEY is not configured. Add a valid Google Gemini API key to .env.local (or Vercel environment variables) to enable FileSure AI.",
+          "GEMINI_API_KEY is not configured. Add a valid Google Gemini API key to .env.local (or Vercel Environment Variables) and redeploy.",
       },
       { status: 503 }
     );
@@ -57,8 +91,11 @@ export async function POST(request: Request) {
       if (bundle) {
         companyContext = serializeCompanyIntelligenceForAi(bundle.intelligence);
       }
-    } catch {
-      // Proceed without company context if upstream filings fetch fails
+    } catch (ctxErr) {
+      console.warn(
+        "[FileSure AI] Failed to load company context; continuing without it:",
+        ctxErr instanceof Error ? ctxErr.message : String(ctxErr)
+      );
     }
   }
 
@@ -83,19 +120,36 @@ export async function POST(request: Request) {
       },
     });
 
+    // Pull the first chunk inside try/catch so handshake/API errors return structured JSON
+    const iterator = stream[Symbol.asyncIterator]();
+    const firstResult = await iterator.next();
+
     const encoder = new TextEncoder();
     const readable = new ReadableStream<Uint8Array>({
       async start(controller) {
         try {
-          for await (const chunk of stream) {
-            const text = chunk.text;
-            if (text) {
-              controller.enqueue(encoder.encode(text));
+          if (!firstResult.done && firstResult.value?.text) {
+            controller.enqueue(encoder.encode(firstResult.value.text));
+          }
+          while (true) {
+            const { value, done } = await iterator.next();
+            if (done) break;
+            if (value?.text) {
+              controller.enqueue(encoder.encode(value.text));
             }
           }
           controller.close();
-        } catch (err) {
-          controller.error(err);
+        } catch (streamErr) {
+          const { status, message } = extractGeminiError(streamErr, apiKey);
+          console.error("[FileSure AI] Stream error:", {
+            model: MODEL_NAME,
+            status,
+            message,
+          });
+          controller.enqueue(
+            encoder.encode(`\n\n[Stream interrupted (${status}): ${message}]`)
+          );
+          controller.close();
         } finally {
           clearTimeout(timeout);
         }
@@ -115,38 +169,53 @@ export async function POST(request: Request) {
     });
   } catch (err: unknown) {
     clearTimeout(timeout);
-    const message = err instanceof Error ? err.message : String(err);
 
     if (abortController.signal.aborted) {
+      console.error("[FileSure AI] Request timed out:", {
+        model: MODEL_NAME,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
       return NextResponse.json(
         { error: "The Gemini API request timed out. Please try again." },
         { status: 504 }
       );
     }
-    if (/429|quota|rate limit|resource_exhausted/i.test(message)) {
+
+    const { status, message } = extractGeminiError(err, apiKey);
+    console.error("[FileSure AI] Gemini API failure:", {
+      model: MODEL_NAME,
+      status,
+      message,
+      messageCount: parsed.data.messages.length,
+    });
+
+    if (status === 429 || /quota|rate limit|resource_exhausted/i.test(message)) {
       return NextResponse.json(
         {
-          error:
-            "Gemini API rate limit or quota exceeded. Please wait a moment and try again.",
+          error: `Gemini API rate limit or quota exceeded (HTTP ${status}): ${message}`,
         },
         { status: 429 }
       );
     }
-    if (/401|403|api key|permission|unauthenticated/i.test(message)) {
+
+    if (
+      status === 401 ||
+      status === 403 ||
+      /api[_\s]?key|permission|unauthenticated/i.test(message)
+    ) {
       return NextResponse.json(
         {
-          error:
-            "Gemini API authentication failed. Verify your GEMINI_API_KEY in .env.local.",
+          error: `Gemini API authentication failed (HTTP ${status}): ${message}`,
         },
-        { status: 401 }
+        { status: status === 403 ? 403 : 401 }
       );
     }
+
     return NextResponse.json(
       {
-        error:
-          "FileSure AI is temporarily unavailable. Please verify your network connection and Gemini API configuration.",
+        error: `Gemini API error (HTTP ${status}): ${message}`,
       },
-      { status: 502 }
+      { status }
     );
   }
 }

@@ -1,4 +1,20 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { ApiError } from "@google/genai";
+
+const mockGenerateContentStream = vi.hoisted(() => vi.fn());
+
+vi.mock("@google/genai", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@google/genai")>();
+  class MockGoogleGenAI {
+    models = {
+      generateContentStream: mockGenerateContentStream,
+    };
+  }
+  return {
+    ...actual,
+    GoogleGenAI: MockGoogleGenAI,
+  };
+});
 import { RawFilingsDatasetSchema } from "@/lib/filings/schema";
 import { normalizeFilingsDataset } from "@/lib/filings/normalize";
 import { buildCompanyIntelligence } from "@/lib/filings/analytics";
@@ -96,5 +112,31 @@ describe("POST /api/ai/chat validation and error handling", () => {
     expect(res.status).toBe(503);
     const json = (await res.json()) as { error: string };
     expect(json.error).toContain("GEMINI_API_KEY");
+  });
+
+  it("surfaces ApiError status and sanitizes any API key in error messages", async () => {
+    process.env.GEMINI_API_KEY = "AIzaSyTestFakeKey123456789012345";
+    mockGenerateContentStream.mockRejectedValueOnce(
+      new ApiError({
+        message: "Model not found for key AIzaSyTestFakeKey123456789012345",
+        status: 404,
+      })
+    );
+
+    const req = new Request("http://localhost:3000/api/ai/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: [{ role: "user", content: "Hello" }],
+        attachCompanyContext: false,
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(404);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toContain("404");
+    expect(json.error).toContain("[REDACTED_KEY]");
+    expect(json.error).not.toContain("AIzaSyTestFakeKey");
   });
 });
