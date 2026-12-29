@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getCompanyIntelligenceById } from "@/lib/filings/fetch-filings";
 import { serializeCompanyIntelligenceForAi } from "@/lib/ai/company-context";
 import { buildSystemInstruction } from "@/lib/ai/prompts";
+import { getGeminiModel } from "@/lib/ai/config";
 
 const ChatMessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
@@ -19,7 +20,6 @@ const ChatRequestSchema = z.object({
   attachCompanyContext: z.boolean().optional().default(true),
 });
 
-const MODEL_NAME = "gemini-2.5-flash";
 const REQUEST_TIMEOUT_MS = 45_000;
 
 function sanitizeErrorMessage(raw: string, apiKey?: string): string {
@@ -104,13 +104,14 @@ export async function POST(request: Request) {
     parts: [{ text: m.content }],
   }));
 
+  const model = getGeminiModel();
   const ai = new GoogleGenAI({ apiKey });
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
 
   try {
     const stream = await ai.models.generateContentStream({
-      model: MODEL_NAME,
+      model,
       contents,
       config: {
         systemInstruction: buildSystemInstruction(companyContext),
@@ -142,7 +143,7 @@ export async function POST(request: Request) {
         } catch (streamErr) {
           const { status, message } = extractGeminiError(streamErr, apiKey);
           console.error("[FileSure AI] Stream error:", {
-            model: MODEL_NAME,
+            model,
             status,
             message,
           });
@@ -172,7 +173,7 @@ export async function POST(request: Request) {
 
     if (abortController.signal.aborted) {
       console.error("[FileSure AI] Request timed out:", {
-        model: MODEL_NAME,
+        model,
         timeoutMs: REQUEST_TIMEOUT_MS,
       });
       return NextResponse.json(
@@ -183,11 +184,23 @@ export async function POST(request: Request) {
 
     const { status, message } = extractGeminiError(err, apiKey);
     console.error("[FileSure AI] Gemini API failure:", {
-      model: MODEL_NAME,
+      model,
       status,
       message,
       messageCount: parsed.data.messages.length,
     });
+
+    if (
+      status === 404 ||
+      /no longer available|not found|unsupported|deprecated/i.test(message)
+    ) {
+      return NextResponse.json(
+        {
+          error: `Configured Gemini model "${model}" is unavailable or unsupported (HTTP ${status}): ${message}`,
+        },
+        { status: 404 }
+      );
+    }
 
     if (status === 429 || /quota|rate limit|resource_exhausted/i.test(message)) {
       return NextResponse.json(

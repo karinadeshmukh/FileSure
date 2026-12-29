@@ -24,6 +24,7 @@ import {
   deriveConversationTitle,
 } from "@/lib/ai/conversations";
 import { buildSystemInstruction } from "@/lib/ai/prompts";
+import { DEFAULT_GEMINI_MODEL, getGeminiModel } from "@/lib/ai/config";
 import { POST } from "@/app/api/ai/chat/route";
 import { OFFICIAL_TEST_DATASET } from "./fixtures";
 
@@ -134,9 +135,18 @@ describe("POST /api/ai/chat validation and error handling", () => {
 
     const res = await POST(req);
     expect(res.status).toBe(404);
+    expect(mockGenerateContentStream).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "gemini-3.5-flash-lite" })
+    );
     const json = (await res.json()) as { error: string };
     expect(json.error).toContain("404");
+    expect(json.error).toContain("gemini-3.5-flash-lite");
     expect(json.error).toContain("[REDACTED_KEY]");
     expect(json.error).not.toContain("AIzaSyTestFakeKey");
+  });
+
+  it("uses gemini-3.5-flash-lite as the centralized default model", () => {
+    expect(DEFAULT_GEMINI_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(getGeminiModel()).toBe("gemini-3.5-flash-lite");
   });
 });
