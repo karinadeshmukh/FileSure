@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   createColumnHelper,
   flexRender,
@@ -17,27 +18,38 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileJson,
   Search,
   X,
 } from "lucide-react";
-import type { FilingFormType, NormalizedFiling } from "@/lib/filings/schema";
+import type {
+  DataQualityIssue,
+  FilingFormType,
+  NormalizedFiling,
+} from "@/lib/filings/schema";
 import { formatDisplayDate, formatINR } from "@/lib/filings/units";
 import { serializeFilingsToCsv } from "@/lib/filings/csv";
-import { Badge } from "../ui/Badge";
+import { Badge } from "@/components/ui/Badge";
+import { FilingInspectorDrawer } from "@/components/FilingInspectorDrawer";
 
-interface FilingExplorerProps {
+interface DocumentWorkspaceProps {
+  companyId: string;
   filings: NormalizedFiling[];
-  searchInputRef: React.RefObject<HTMLInputElement | null>;
-  onInspectFiling: (filingId: string) => void;
+  issues: DataQualityIssue[];
 }
 
 const columnHelper = createColumnHelper<NormalizedFiling>();
 
-export function FilingExplorer({
+export function DocumentWorkspace({
+  companyId,
   filings,
-  searchInputRef,
-  onInspectFiling,
-}: FilingExplorerProps) {
+  issues,
+}: DocumentWorkspaceProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const inspectId = searchParams.get("inspect");
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [formFilter, setFormFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -46,8 +58,33 @@ export function FilingExplorer({
   ]);
   const [pagination, setPagination] = useState({
     pageIndex: 0,
-    pageSize: 8,
+    pageSize: 10,
   });
+
+  const selectedFiling = useMemo(
+    () => (inspectId ? filings.find((f) => f.id === inspectId) ?? null : null),
+    [filings, inspectId]
+  );
+
+  const openInspector = (id: string) => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("inspect", id);
+    router.replace(`/companies/${companyId}/filings?${params.toString()}`, {
+      scroll: false,
+    });
+  };
+
+  const closeInspector = () => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("inspect");
+    const qs = params.toString();
+    router.replace(
+      qs
+        ? `/companies/${companyId}/filings?${qs}`
+        : `/companies/${companyId}/filings`,
+      { scroll: false }
+    );
+  };
 
   const formTypes = useMemo(() => {
     const set = new Set<FilingFormType>();
@@ -82,9 +119,9 @@ export function FilingExplorer({
   const columns = useMemo(
     () => [
       columnHelper.accessor("id", {
-        header: "ID",
+        header: "Filing ID",
         cell: (info) => (
-          <span className="font-mono font-medium text-zinc-950">
+          <span className="font-mono font-semibold text-zinc-950">
             {info.getValue()}
           </span>
         ),
@@ -108,7 +145,7 @@ export function FilingExplorer({
         },
       }),
       columnHelper.accessor("form", {
-        header: "Form",
+        header: "Form Type",
         cell: (info) => (
           <span className="font-medium text-zinc-900">{info.getValue()}</span>
         ),
@@ -122,8 +159,8 @@ export function FilingExplorer({
         ),
       }),
       columnHelper.display({
-        id: "keyValue",
-        header: "Key Value",
+        id: "extracted",
+        header: "Extracted Figure",
         cell: (info) => {
           const row = info.row.original;
           if (row.form === "Accounts") {
@@ -207,13 +244,24 @@ export function FilingExplorer({
     getPaginationRowModel: getPaginationRowModel(),
   });
 
-  const handleExportFiltered = () => {
+  const handleExportCsv = () => {
     const csv = serializeFilingsToCsv(filteredData);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "tarangini-packaging-filings-filtered.csv";
+    link.download = `${companyId}-filings.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportJson = () => {
+    const json = JSON.stringify(filteredData, null, 2);
+    const blob = new Blob([json], { type: "application/json;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${companyId}-filings-normalized.json`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -229,30 +277,8 @@ export function FilingExplorer({
     searchQuery.trim() !== "" || formFilter !== "all" || statusFilter !== "all";
 
   return (
-    <section id="explorer" className="space-y-4">
-      <div className="flex flex-col gap-3 border-b border-zinc-200 pb-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h2 className="text-sm font-semibold tracking-tight text-zinc-950">
-            Filing Explorer
-          </h2>
-          <p className="mt-0.5 text-xs text-zinc-500">
-            Search, filter, and sort normalized corporate filings. Click any row
-            to inspect its raw JSON record.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleExportFiltered}
-          className="inline-flex items-center gap-1.5 self-start rounded-sm border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export Filtered ({filteredData.length})
-        </button>
-      </div>
-
-      {/* Search + Filter Controls */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1 max-w-md">
           <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-400" />
           <input
@@ -322,12 +348,29 @@ export function FilingExplorer({
               Reset
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1 rounded-sm border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            CSV ({filteredData.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="inline-flex items-center gap-1 rounded-sm border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+          >
+            <FileJson className="h-3.5 w-3.5" />
+            JSON
+          </button>
         </div>
       </div>
 
-      {/* Table */}
       <div className="overflow-x-auto border-y border-zinc-200">
-        <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+        <table className="w-full min-w-[700px] border-collapse text-left text-xs">
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (
               <tr
@@ -340,7 +383,7 @@ export function FilingExplorer({
                     <th
                       key={header.id}
                       className={`py-2.5 px-3 first:pl-2 last:pr-2 ${
-                        header.id === "keyValue" ? "text-right" : ""
+                        header.id === "extracted" ? "text-right" : ""
                       }`}
                     >
                       {canSort ? (
@@ -372,46 +415,50 @@ export function FilingExplorer({
               <tr>
                 <td
                   colSpan={columns.length}
-                  className="py-10 text-center text-xs text-zinc-500"
+                  className="py-12 text-center text-xs text-zinc-500"
                 >
-                  No filings match your current search or filter criteria.
+                  No filings match your search or filter criteria.
                 </td>
               </tr>
             ) : (
-              table.getRowModel().rows.map((row) => (
-                <tr
-                  key={row.id}
-                  onClick={() => onInspectFiling(row.original.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onInspectFiling(row.original.id);
-                    }
-                  }}
-                  tabIndex={0}
-                  role="button"
-                  aria-label={`Inspect filing ${row.original.id}`}
-                  className="cursor-pointer transition-colors hover:bg-zinc-50 focus:bg-zinc-50 focus:outline-none"
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <td
-                      key={cell.id}
-                      className="py-2.5 px-3 first:pl-2 last:pr-2 align-top"
-                    >
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext()
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              ))
+              table.getRowModel().rows.map((row) => {
+                const isSelected = row.original.id === inspectId;
+                return (
+                  <tr
+                    key={row.id}
+                    onClick={() => openInspector(row.original.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openInspector(row.original.id);
+                      }
+                    }}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Inspect filing ${row.original.id}`}
+                    className={`cursor-pointer transition-colors hover:bg-zinc-50 focus:bg-zinc-50 focus:outline-none ${
+                      isSelected ? "bg-zinc-100/80" : ""
+                    }`}
+                  >
+                    {row.getVisibleCells().map((cell) => (
+                      <td
+                        key={cell.id}
+                        className="py-2.5 px-3 first:pl-2 last:pr-2 align-top"
+                      >
+                        {flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext()
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
 
-      {/* Pagination Footer */}
       <div className="flex flex-col gap-2 text-xs text-zinc-500 sm:flex-row sm:items-center sm:justify-between">
         <div className="tabular-nums">
           Showing{" "}
@@ -461,6 +508,13 @@ export function FilingExplorer({
           </div>
         </div>
       </div>
-    </section>
+
+      <FilingInspectorDrawer
+        filing={selectedFiling}
+        issues={issues}
+        onClose={closeInspector}
+        onSelectFilingId={openInspector}
+      />
+    </div>
   );
 }

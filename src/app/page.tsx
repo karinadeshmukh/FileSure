@@ -1,7 +1,6 @@
-import { getCompanyIntelligence } from "@/lib/filings/fetch-filings";
-import { DashboardClient } from "@/components/DashboardClient";
+import { redirect } from "next/navigation";
+import { DEFAULT_COMPANY_ID } from "@/lib/companies/registry";
 
-export default async function HomePage() {
-  const intelligence = await getCompanyIntelligence();
-  return <DashboardClient intelligence={intelligence} />;
+export default function RootRedirectPage() {
+  redirect(`/companies/${DEFAULT_COMPANY_ID}/dashboard`);
 }

@@ -1,5 +1,10 @@
 import { cache } from "react";
 import { cacheLife, cacheTag } from "next/cache";
+import {
+  DEFAULT_COMPANY_ID,
+  getCompanyConfig,
+  type CompanySourceConfig,
+} from "@/lib/companies/registry";
 import { RawFilingsDatasetSchema } from "./schema";
 import { normalizeFilingsDataset } from "./normalize";
 import {
@@ -7,15 +12,23 @@ import {
   type CompanyIntelligence,
 } from "./analytics";
 
-export const FILINGS_DATA_URL =
-  "https://careers.filesure.in/public/data/filings.json";
+export interface CompanyIntelligenceBundle {
+  config: CompanySourceConfig;
+  intelligence: CompanyIntelligence;
+  fetchedAtIso: string;
+}
 
-async function loadCachedCompanyIntelligence(): Promise<CompanyIntelligence> {
+async function loadCachedCompanyIntelligence(
+  companyId: string
+): Promise<CompanyIntelligenceBundle | null> {
   "use cache";
   cacheLife("hours");
-  cacheTag("filings");
+  cacheTag("filings", `company-${companyId}`);
 
-  const response = await fetch(FILINGS_DATA_URL);
+  const config = getCompanyConfig(companyId);
+  if (!config) return null;
+
+  const response = await fetch(config.dataSourceUrl);
 
   if (!response.ok) {
     throw new Error(
@@ -35,12 +48,27 @@ async function loadCachedCompanyIntelligence(): Promise<CompanyIntelligence> {
   }
 
   const normalized = normalizeFilingsDataset(parsed.data);
-  return buildCompanyIntelligence(normalized);
+  return {
+    config,
+    intelligence: buildCompanyIntelligence(normalized),
+    fetchedAtIso: new Date().toISOString(),
+  };
 }
 
 /**
- * Fetches, validates, normalizes, and aggregates company filings on the server.
- * Uses Next.js Cache Components ('use cache' + cacheLife('hours') + cacheTag('filings'))
- * and React cache() to avoid redundant fetches or recalculations.
+ * Fetches, validates, normalizes, and aggregates company filings on the server
+ * for a given company ID. Uses Next.js Cache Components + React cache().
  */
-export const getCompanyIntelligence = cache(loadCachedCompanyIntelligence);
+export const getCompanyIntelligenceById = cache(
+  async (companyId: string): Promise<CompanyIntelligenceBundle | null> => {
+    return loadCachedCompanyIntelligence(companyId);
+  }
+);
+
+export const getDefaultCompanyIntelligence = cache(async () => {
+  const bundle = await loadCachedCompanyIntelligence(DEFAULT_COMPANY_ID);
+  if (!bundle) {
+    throw new Error("Default company configuration missing");
+  }
+  return bundle.intelligence;
+});
