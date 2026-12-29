@@ -149,4 +149,18 @@ describe("POST /api/ai/chat validation and error handling", () => {
     expect(DEFAULT_GEMINI_MODEL).toBe("gemini-3.5-flash-lite");
     expect(getGeminiModel()).toBe("gemini-3.5-flash-lite");
   });
+
+  it("ignores deprecated GEMINI_MODEL env override and falls back to gemini-3.5-flash-lite", () => {
+    const prev = process.env.GEMINI_MODEL;
+    process.env.GEMINI_MODEL = "gemini-2.5-flash";
+    try {
+      expect(getGeminiModel()).toBe("gemini-3.5-flash-lite");
+    } finally {
+      if (prev === undefined) {
+        delete process.env.GEMINI_MODEL;
+      } else {
+        process.env.GEMINI_MODEL = prev;
+      }
+    }
+  });
 });

@@ -109,6 +109,12 @@ export async function POST(request: Request) {
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), REQUEST_TIMEOUT_MS);
 
+  console.info("[FileSure AI] Dispatching Gemini request:", {
+    model,
+    messageCount: parsed.data.messages.length,
+    hasCompanyContext: Boolean(companyContext),
+  });
+
   try {
     const stream = await ai.models.generateContentStream({
       model,
