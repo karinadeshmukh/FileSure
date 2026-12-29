@@ -1,6 +1,9 @@
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
-const DEPRECATED_GEMINI_MODELS = new Set(["gemini-2.5-flash"]);
+const DEPRECATED_GEMINI_MODELS = new Set([
+  "gemini-2.5-flash",
+  "gemini-3.5-flash",
+]);
 
 export function getGeminiModel(): string {
   const envModel = process.env.GEMINI_MODEL?.trim();

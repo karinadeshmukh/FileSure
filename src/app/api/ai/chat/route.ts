@@ -11,14 +11,18 @@ const ChatMessageSchema = z.object({
   content: z.string().trim().min(1, "Message cannot be empty").max(8000),
 });
 
-const ChatRequestSchema = z.object({
-  messages: z
-    .array(ChatMessageSchema)
-    .min(1, "At least one message is required")
-    .max(40, "Conversation turn limit reached; please start a new chat."),
-  companyId: z.string().min(1).optional(),
-  attachCompanyContext: z.boolean().optional().default(true),
-});
+const ChatRequestSchema = z
+  .object({
+    messages: z
+      .array(ChatMessageSchema)
+      .min(1, "At least one message is required")
+      .max(40, "Conversation turn limit reached; please start a new chat."),
+    companyId: z.string().min(1).optional(),
+    attachCompanyContext: z.boolean().optional().default(true),
+  })
+  .refine((data) => data.messages[data.messages.length - 1]?.role === "user", {
+    message: "The final message in the conversation must be from the user.",
+  });
 
 const REQUEST_TIMEOUT_MS = 45_000;
 
@@ -121,7 +125,6 @@ export async function POST(request: Request) {
       contents,
       config: {
         systemInstruction: buildSystemInstruction(companyContext),
-        temperature: 0.4,
         maxOutputTokens: 4096,
         abortSignal: abortController.signal,
       },
@@ -145,6 +148,10 @@ export async function POST(request: Request) {
               controller.enqueue(encoder.encode(value.text));
             }
           }
+          console.info("[FileSure AI] Gemini response stream completed:", {
+            model,
+            status: 200,
+          });
           controller.close();
         } catch (streamErr) {
           const { status, message } = extractGeminiError(streamErr, apiKey);

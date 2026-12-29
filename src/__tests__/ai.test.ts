@@ -152,7 +152,7 @@ describe("POST /api/ai/chat validation and error handling", () => {
 
   it("ignores deprecated GEMINI_MODEL env override and falls back to gemini-3.5-flash-lite", () => {
     const prev = process.env.GEMINI_MODEL;
-    process.env.GEMINI_MODEL = "gemini-2.5-flash";
+    process.env.GEMINI_MODEL = "gemini-3.5-flash";
     try {
       expect(getGeminiModel()).toBe("gemini-3.5-flash-lite");
     } finally {
