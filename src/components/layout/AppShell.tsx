@@ -20,6 +20,7 @@ import {
   X,
   Search,
   ChevronRight,
+  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "../ui/Badge";
@@ -54,6 +55,7 @@ const ROUTE_LABELS: Record<string, string> = {
   filings: "Filing Explorer",
   "data-quality": "Risk & Data Quality",
   audit: "Audit & Provenance",
+  ai: "FileSure AI",
 };
 
 export function AppShell({
@@ -90,6 +92,13 @@ export function AppShell({
       label: "Company Story",
       group: "Overview",
       icon: BookOpen,
+    },
+    {
+      href: `${base}/ai`,
+      label: "FileSure AI",
+      group: "Overview",
+      icon: Sparkles,
+      badge: "AI",
     },
     {
       href: `${base}/financials`,
@@ -441,6 +450,14 @@ export function AppShell({
               <span className="hidden sm:inline text-rose-600/80">
                 · {totalIssuesCount} Notices
               </span>
+            </Link>
+
+            <Link
+              href={`${base}/ai`}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-sm bg-zinc-950 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-zinc-800"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>FileSure AI</span>
             </Link>
 
             <Link
