@@ -93,6 +93,11 @@ function CustomTooltip({
           </dd>
         </div>
       </dl>
+      {d.hasScaleAnomaly && (
+        <div className="mt-2 border-t border-zinc-100 pt-1.5 text-[11px] font-medium text-rose-700">
+          Unit under review: may be ₹8.91 Cr
+        </div>
+      )}
     </div>
   );
 }
@@ -153,6 +158,11 @@ export function RevenueProfitChart({
     });
   }, [annualSeries, previewS1239Crores]);
 
+  const hasScaleAnomaly = useMemo(
+    () => annualSeries.some((p) => p.hasScaleAnomaly),
+    [annualSeries]
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -212,6 +222,27 @@ export function RevenueProfitChart({
         )}
       </div>
 
+      {hasScaleAnomaly && (
+        <div
+          role="note"
+          aria-label="FY 2023-24 unit warning"
+          className="flex items-start gap-2 rounded-sm border border-amber-200 bg-amber-50/70 px-2.5 py-2 text-xs leading-snug text-amber-950"
+        >
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+          <div className="min-w-0">
+            <span className="font-mono font-semibold text-zinc-950">
+              FY 2023-24
+            </span>{" "}
+            <span className="text-amber-900">
+              — Unit under review: may be ₹8.91 Cr
+            </span>{" "}
+            <span className="text-[11px] text-zinc-600">
+              (filed value ₹8.91 L unchanged)
+            </span>
+          </div>
+        </div>
+      )}
+
       <div style={{ height }} className="w-full">
         <ResponsiveContainer width="100%" height="100%">
           {chartView === "revenue_profit" ? (
@@ -237,6 +268,13 @@ export function RevenueProfitChart({
                 tickFormatter={(v: number) => `₹${v}Cr`}
               />
               <ReferenceLine y={0} stroke="#D4D4D8" />
+              {hasScaleAnomaly && (
+                <ReferenceLine
+                  x="2023-24"
+                  stroke="#D97706"
+                  strokeDasharray="3 3"
+                />
+              )}
               <Tooltip
                 content={<CustomTooltip />}
                 cursor={{ fill: "#F4F4F5" }}
